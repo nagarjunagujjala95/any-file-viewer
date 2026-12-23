@@ -1,0 +1,77 @@
+# Builds the Android app (an APK file) from the viewer page and the files in android/,
+# then puts it under Releases so it can be downloaded on a phone.
+name: Build Android app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'Any File Viewer website files/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build, sign and release the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          SDK="$ANDROID_HOME"
+          if [ -z "$SDK" ]; then SDK="/usr/local/lib/android/sdk"; fi
+          BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)"
+          if [ -f "$SDK/platforms/android-34/android.jar" ]; then
+            PLAT="$SDK/platforms/android-34/android.jar"
+          else
+            PLAT="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n 1)/android.jar"
+          fi
+          echo "Build tools: $BT"
+          echo "Platform:    $PLAT"
+          VERSION="1.0.$GITHUB_RUN_NUMBER"
+          SITE="Any File Viewer website files"
+          W="$RUNNER_TEMP/afv"
+          rm -rf "$W"
+          mkdir -p "$W/assets/www" "$W/res/mipmap-xxxhdpi" "$W/gen" "$W/obj" "$W/dex"
+
+          # The viewer page and its libraries go inside the app, so it needs no internet.
+          cp "$SITE"/* "$W/assets/www/"
+          rm -f "$W/assets/www/sw.js"
+          cp "$SITE/icon-192.png" "$W/res/mipmap-xxxhdpi/ic_launcher.png"
+
+          "$BT/aapt2" compile --dir "$W/res" -o "$W/res.zip"
+          "$BT/aapt2" link -o "$W/base.apk" -I "$PLAT" --manifest android/AndroidManifest.xml \
+            -A "$W/assets" --java "$W/gen" --min-sdk-version 24 --target-sdk-version 34 \
+            --version-code "$GITHUB_RUN_NUMBER" --version-name "$VERSION" "$W/res.zip"
+
+          javac -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$PLAT" -d "$W/obj" \
+            android/MainActivity.java $(find "$W/gen" -name '*.java')
+          "$BT/d8" --lib "$PLAT" --min-api 24 --output "$W/dex" $(find "$W/obj" -name '*.class')
+          (cd "$W/dex" && zip -q ../base.apk classes.dex)
+          "$BT/zipalign" -f -p 4 "$W/base.apk" "$W/aligned.apk"
+
+          # Each build is signed with a new key that exists only while the build runs. It is never stored.
+          # Because of that, remove the old app from the phone before installing a newer build.
+          PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
+          keytool -genkeypair -keystore "$W/key.p12" -storetype PKCS12 -storepass "$PASS" -keypass "$PASS" \
+            -alias afv -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=Any File Viewer"
+          "$BT/apksigner" sign --ks "$W/key.p12" --ks-type PKCS12 --ks-pass "pass:$PASS" \
+            --ks-key-alias afv --min-sdk-version 24 --out "$W/AnyFileViewer.apk" "$W/aligned.apk"
+          rm -f "$W/key.p12"
+          "$BT/apksigner" verify "$W/AnyFileViewer.apk"
+          ls -l "$W/AnyFileViewer.apk"
+
+          gh release create "android-v$VERSION" "$W/AnyFileViewer.apk" \
+            --title "Any File Viewer for Android $VERSION" \
+            --notes "Download AnyFileViewer.apk on an Android phone and open it to install." --latest
