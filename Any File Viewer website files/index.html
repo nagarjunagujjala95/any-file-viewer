@@ -223,8 +223,10 @@ pre.text.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
     <span class="brand-name"><b>Any</b> File Viewer</span>
   </div>
   <p class="promise">No ads. Your files stay on this device.</p>
+  <button class="btn" id="photoBtn" type="button" hidden>Photos</button>
   <button class="btn primary" id="openBtn" type="button">Open files</button>
   <input class="sr" id="fileInput" type="file" multiple tabindex="-1" aria-label="Choose files to open">
+  <input class="sr" id="photoInput" type="file" multiple accept="image/*,video/*" tabindex="-1" aria-label="Choose photos or videos to open">
 </header>
 
 <main class="shell">
@@ -642,7 +644,7 @@ function emptyState() {
   return el('div', { class: 'pad' }, el('div', { class: 'empty' },
     el('h2', { text: 'Open any file' }),
     el('p', { text: 'Choose files from this device, or drop them here. They open on this device and are not uploaded anywhere.' }),
-    el('button', { class: 'btn primary', type: 'button', onclick: () => $('#fileInput').click() }, 'Open files'),
+    el('button', { class: 'btn primary', type: 'button', onclick: pickFiles }, 'Open files'),
     el('div', { class: 'kinds' }, kinds.map(([t, tone]) => el('span', { class: 'tag tone-' + tone, text: t })))));
 }
 
@@ -1247,9 +1249,33 @@ async function viewFont(ctx) {
 }
 
 /* ---------- opening files ---------- */
-const input = $('#fileInput');
-$('#openBtn').addEventListener('click', () => input.click());
-input.addEventListener('change', () => { const list = Array.from(input.files); input.value = ''; if (list.length) addFiles(list); });
+const input = $('#fileInput'), photoInput = $('#photoInput');
+/* Ask the device's own file browser for files. On Android the plain file box offers only the camera and the photo gallery,
+   so the file browser is opened directly where the browser allows it. */
+async function pickFiles() {
+  if (window.showOpenFilePicker) {
+    try {
+      const handles = await window.showOpenFilePicker({ multiple: true });
+      const list = [];
+      for (const h of handles) list.push(await h.getFile());
+      if (list.length) addFiles(list);
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;        // the picker was closed without choosing
+    }
+  }
+  input.click();
+}
+if (/Android/i.test(navigator.userAgent) && !window.showOpenFilePicker) {
+  // Older Android browsers: ask for documents only, which opens the file browser, and offer photos separately.
+  input.accept = 'application/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,.json,.xml,.md,.rtf,.odt,.ods';
+  $('#photoBtn').hidden = false;
+}
+$('#openBtn').addEventListener('click', pickFiles);
+$('#photoBtn').addEventListener('click', () => photoInput.click());
+for (const box of [input, photoInput]) {
+  box.addEventListener('change', () => { const list = Array.from(box.files); box.value = ''; if (list.length) addFiles(list); });
+}
 
 async function filesFromDrop(dt) {
   const entries = Array.from(dt.items || []).map(i => i.webkitGetAsEntry ? i.webkitGetAsEntry() : null).filter(Boolean);
