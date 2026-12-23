@@ -187,6 +187,17 @@ pre.text.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
 .pw{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .pw input{padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--raise);min-width:0;flex:1 1 180px}
 
+/* Editing, saving and sharing */
+textarea.editor{display:block;width:100%;min-height:62vh;resize:vertical;margin:0;padding:14px 16px;border:1px solid var(--line);
+  border-radius:6px;background:var(--raise);color:var(--ink);font:13px/1.55 var(--font-mono);tab-size:4}
+.grid td[contenteditable]{cursor:text;outline:0}
+.grid td[contenteditable]:focus{box-shadow:inset 0 0 0 2px var(--accent)}
+.grid td.changed{background:var(--warn-bg)}
+.vacts{display:flex;gap:6px;margin-left:auto}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:30;max-width:min(90vw,520px);padding:10px 16px;
+  border-radius:8px;background:var(--ink);color:var(--raise);font-size:14px;box-shadow:0 4px 16px rgb(0 0 0/.3)}
+.toast[hidden]{display:none}
+
 .dropveil{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 88%,transparent);
   color:var(--accent-ink);font:700 clamp(26px,5vw,44px)/1.1 var(--font-display);pointer-events:none}
 .dropveil[hidden]{display:none}
@@ -243,6 +254,7 @@ pre.text.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
         <h1 id="vName"></h1>
         <span class="pill" id="vSample" hidden>Sample</span>
         <span class="vmeta" id="vMeta"></span>
+        <div class="vacts" id="vActs"></div>
       </div>
       <div class="vrow">
         <div class="vtabs" id="vTabs" role="tablist" aria-label="Ways to view this file"></div>
@@ -254,6 +266,7 @@ pre.text.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
 </main>
 
 <div class="dropveil" id="dropVeil" hidden>Drop to open</div>
+<div class="toast" id="toast" role="status" hidden></div>
 
 <script>
 (() => {
@@ -323,20 +336,20 @@ const KINDS = {
   csv:      { label: 'Table of text values', tone: 'sheet',  tabs: ['preview', 'text', 'hex', 'info'] },
   pptx:     { label: 'PowerPoint slides',   tone: 'slide',   tabs: ['preview', 'strings', 'hex', 'info'] },
   image:    { label: 'Picture',             tone: 'image',   tabs: ['preview', 'strings', 'hex', 'info'] },
-  svg:      { label: 'SVG picture',         tone: 'image',   tabs: ['preview', 'text', 'hex', 'info'] },
+  svg:      { label: 'SVG picture',         tone: 'image',   tabs: ['preview', 'text', 'edit', 'hex', 'info'] },
   tiff:     { label: 'TIFF picture',        tone: 'image',   tabs: ['preview', 'strings', 'hex', 'info'] },
   video:    { label: 'Video',               tone: 'media',   tabs: ['preview', 'strings', 'hex', 'info'] },
   audio:    { label: 'Sound',               tone: 'media',   tabs: ['preview', 'strings', 'hex', 'info'] },
   zip:      { label: 'ZIP folder',          tone: 'archive', tabs: ['preview', 'strings', 'hex', 'info'] },
   gzip:     { label: 'Compressed file',     tone: 'archive', tabs: ['preview', 'hex', 'info'] },
-  markdown: { label: 'Markdown text',       tone: 'text',    tabs: ['preview', 'text', 'hex', 'info'] },
-  json:     { label: 'JSON data',           tone: 'text',    tabs: ['preview', 'text', 'hex', 'info'] },
-  html:     { label: 'Web page',            tone: 'text',    tabs: ['preview', 'text', 'hex', 'info'] },
-  text:     { label: 'Text',                tone: 'text',    tabs: ['text', 'hex', 'info'] },
+  markdown: { label: 'Markdown text',       tone: 'text',    tabs: ['preview', 'text', 'edit', 'hex', 'info'] },
+  json:     { label: 'JSON data',           tone: 'text',    tabs: ['preview', 'text', 'edit', 'hex', 'info'] },
+  html:     { label: 'Web page',            tone: 'text',    tabs: ['preview', 'text', 'edit', 'hex', 'info'] },
+  text:     { label: 'Text',                tone: 'text',    tabs: ['text', 'edit', 'hex', 'info'] },
   font:     { label: 'Font',                tone: 'other',   tabs: ['preview', 'hex', 'info'] },
   binary:   { label: 'File',                tone: 'other',   tabs: ['strings', 'hex', 'info'] }
 };
-const TAB_NAMES = { preview: 'Preview', text: 'Text', strings: 'Text found', hex: 'Hex', info: 'Details' };
+const TAB_NAMES = { preview: 'Preview', text: 'Text', edit: 'Edit', strings: 'Text found', hex: 'Hex', info: 'Details' };
 
 const EXT = {
   docx: ['docx', 'docm', 'dotx', 'dotm'], sheet: ['xlsx', 'xlsm', 'xlsb', 'xltx', 'xls', 'xlt', 'ods', 'fods', 'numbers'],
@@ -511,9 +524,10 @@ let relayout = null;
 const stage = $('#stage'), tools = $('#vTools'), tabsEl = $('#vTabs');
 
 async function addFiles(list, opts = {}) {
-  let last = null;
+  let last = null, n = 0;
   for (const blob of list) {
     const f = {
+      handle: (opts.handles && opts.handles[n++]) || null,
       id: ++seq, blob, name: blob.name || 'Untitled', size: blob.size, mime: blob.type || '',
       modified: blob.lastModified || null, ext: extOf(blob.name || ''), from: opts.from || null, sample: !!opts.sample,
       urls: [], state: { zoom: 1, rot: 0, wrap: true, hexOff: 0, sheet: 0, rows: 500, page: 0 }
@@ -574,6 +588,10 @@ function drawHead() {
   $('#vName').textContent = f.name;
   $('#vSample').hidden = !f.sample;
   setMeta();
+  $('#vActs').replaceChildren(...[
+    toolBtn('Save a copy', 'Save a copy of this file on this device', () => saveCopy(f)),
+    canShare() && toolBtn('Share', 'Send this file to another app', () => shareFile(f))
+  ].filter(Boolean));
   tabsEl.replaceChildren(...KINDS[f.kind].tabs.map(v =>
     el('button', { class: 'vtab', type: 'button', role: 'tab', 'aria-selected': String(f.view === v),
       onclick: () => { f.view = v; drawHead(); render(); } },
@@ -590,7 +608,7 @@ const VIEWS = {
   preview: { pdf: viewPdf, docx: viewDocx, odt: viewOdt, rtf: viewRtf, sheet: viewSheet, csv: viewCsv, pptx: viewPptx, image: viewImage,
     svg: viewImage, tiff: viewTiff, video: viewVideo, audio: viewAudio, zip: viewZip, gzip: viewGzip, markdown: viewMarkdown,
     json: viewJson, html: viewHtml, font: viewFont },
-  text: viewText, strings: viewStrings, hex: viewHex, info: viewInfo
+  text: viewText, edit: viewEdit, strings: viewStrings, hex: viewHex, info: viewInfo
 };
 function toolBtn(label, title, onclick, extra) {
   return el('button', Object.assign({ class: 'btn', type: 'button', title, 'aria-label': title, onclick }, extra || {}), label);
@@ -911,26 +929,38 @@ function readWorkbook(XLSX, data) {
     return { name: name, rows: rows, totalRows: maxR + 1, totalCols: maxC + 1 };
   });
 }
+function writeWorkbook(XLSX, data, edits) {
+  var wb = XLSX.read(data, { type: 'array' });
+  Object.keys(edits).forEach(function (key) {
+    var p = key.split(':'), ws = wb.Sheets[wb.SheetNames[+p[0]]];
+    if (!ws) return;
+    var addr = XLSX.utils.encode_cell({ r: +p[1], c: +p[2] }), text = edits[key];
+    if (text === '') { delete ws[addr]; return; }
+    ws[addr] = /^-?\d+(\.\d+)?$/.test(text) ? { t: 'n', v: Number(text) } : { t: 's', v: text };
+  });
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+}
 let sheetWorkerUrl = null;
-async function parseWorkbook(buf) {
+async function sheetJob(op, buf, edits) {
   try {
     if (!sheetWorkerUrl) {
       const src = await libText('xlsx');
-      const glue = '\n' + readWorkbook.toString() + '\nself.onmessage=function(e){try{self.postMessage({ok:true,sheets:readWorkbook(XLSX,e.data)})}'
+      const glue = '\n' + readWorkbook.toString() + '\n' + writeWorkbook.toString()
+        + '\nself.onmessage=function(e){var m=e.data;try{self.postMessage({ok:true,out:m.op==="write"?writeWorkbook(XLSX,m.data,m.edits):readWorkbook(XLSX,m.data)})}'
         + 'catch(err){self.postMessage({ok:false,error:String(err&&err.message||err)})}};';
       sheetWorkerUrl = URL.createObjectURL(new Blob([src, glue], { type: 'text/javascript' }));
     }
     const copy = buf.slice(0);
     return await new Promise((resolve, reject) => {
       const w = new Worker(sheetWorkerUrl);
-      w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.sheets) : reject(Object.assign(new Error(e.data.error), { fromFile: true })); };
+      w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.out) : reject(Object.assign(new Error(e.data.error), { fromFile: true })); };
       w.onerror = e => { w.terminate(); reject(new Error(e.message || 'The spreadsheet reader could not start.')); };
-      w.postMessage(copy, [copy]);
+      w.postMessage({ op, data: copy, edits }, [copy]);
     });
   } catch (err) {
     if (err && err.fromFile) throw err;
-    await loadLib('xlsx');                       // no background worker on this device: read it here
-    return readWorkbook(XLSX, new Uint8Array(buf));
+    await loadLib('xlsx');                       // no background worker on this device: do it here
+    return op === 'write' ? writeWorkbook(XLSX, new Uint8Array(buf), edits) : readWorkbook(XLSX, new Uint8Array(buf));
   }
 }
 const colName = i => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
@@ -943,17 +973,45 @@ function showSheets(ctx, sheets) {
     let cols = 0;
     for (const r of sh.rows) cols = Math.max(cols, r.length);
     const shown = Math.min(f.state.rows, sh.rows.length);
+    const canEdit = f.kind !== 'csv' || sh.totalRows === sh.rows.length;
+    const editing = canEdit && !!f.state.editing;
+    const save = el('button', { class: 'btn primary', type: 'button', disabled: !hasEdits(f), onclick: () => saveFile(f) }, 'Save');
     const head = el('tr', null, el('th'), Array.from({ length: cols }, (_, c) => el('th', { text: colName(c) })));
     const body = el('tbody');
     for (let r = 0; r < shown; r++) {
       const row = sh.rows[r], tr = el('tr', null, el('th', { text: r + 1 }));
       for (let c = 0; c < cols; c++) {
         const v = row[c] == null ? '' : String(row[c]);
-        tr.append(el('td', { class: NUMERIC.test(v) ? 'num' : null, text: v }));
+        const td = el('td', { class: NUMERIC.test(v) ? 'num' : null, text: v });
+        if (editing) {
+          td.setAttribute('contenteditable', 'true');
+          td.dataset.r = r; td.dataset.c = c;
+          if (f.edits && (idx + ':' + r + ':' + c) in f.edits) td.classList.add('changed');
+        }
+        tr.append(td);
       }
       body.append(tr);
     }
+    if (editing) {
+      body.addEventListener('input', e => {
+        const td = e.target.closest ? e.target.closest('td') : null;
+        if (!td || td.dataset.r == null) return;
+        const r = +td.dataset.r, c = +td.dataset.c, text = td.textContent.replace(/\n/g, ' ');
+        (f.edits = f.edits || {})[idx + ':' + r + ':' + c] = text;
+        sh.rows[r][c] = text;
+        td.classList.add('changed');
+        save.disabled = false;
+      });
+      body.addEventListener('keydown', e => {               // Enter moves to the cell below instead of adding a line
+        if (e.key !== 'Enter' || e.target.dataset.r == null) return;
+        e.preventDefault();
+        const below = body.querySelector('td[data-r="' + (+e.target.dataset.r + 1) + '"][data-c="' + e.target.dataset.c + '"]');
+        if (below) below.focus(); else e.target.blur();
+      });
+    }
     const parts = [];
+    if (editing && f.kind !== 'csv') parts.push(el('p', { class: 'note', style: 'margin:12px 16px', text:
+      'Tap a cell to change it. Saving makes a new .xlsx file with your values and formulas. Colours, fonts and column widths of the original are not kept.' }));
     if (sh.totalRows > sh.rows.length || sh.totalCols > cols)
       parts.push(el('p', { class: 'note', style: 'margin:12px 16px', text: 'This sheet is very large. The first ' + num(sh.rows.length) + ' rows and ' + num(cols) + ' columns are loaded.' }));
     parts.push(sh.rows.length ? el('table', { class: 'grid' }, el('thead', null, head), body) : el('div', { class: 'busy', text: 'This sheet is empty.' }));
@@ -963,14 +1021,17 @@ function showSheets(ctx, sheets) {
     ctx.mount(...parts);
     const tabs = sheets.length > 1 ? sheets.map((s, i) => el('button', { class: 'btn', type: 'button', 'aria-pressed': String(i === idx),
       onclick: () => { f.state.sheet = i; f.state.rows = 500; stage.scrollTop = 0; stage.scrollLeft = 0; draw(); } }, s.name)) : [];
-    tools.replaceChildren(...tabs, el('span', { class: 'txt', text: num(sh.totalRows) + ' rows × ' + num(sh.totalCols) + ' columns' }));
+    const edit = canEdit && sh.rows.length ? [toolBtn(editing ? 'Stop editing' : 'Edit cells', 'Change the values in this table',
+      () => { const y = stage.scrollTop; f.state.editing = !f.state.editing; draw(); stage.scrollTop = y; }, { 'aria-pressed': String(editing) })] : [];
+    if (editing || hasEdits(f)) edit.push(save);
+    tools.replaceChildren(...tabs, el('span', { class: 'txt', text: num(sh.totalRows) + ' rows × ' + num(sh.totalCols) + ' columns' }), ...edit);
   };
   draw();
   setMeta(sheets.length > 1 ? sheets.length + ' sheets' : '');
 }
 async function viewSheet(ctx) {
   const f = ctx.file;
-  if (!f.sheets) f.sheets = await parseWorkbook(await f.blob.arrayBuffer());
+  if (!f.sheets) f.sheets = await sheetJob('read', await f.blob.arrayBuffer());
   if (!ctx.alive()) return;
   if (!f.sheets.length) throw new Error('No sheets were found in this file.');
   showSheets(ctx, f.sheets);
@@ -996,6 +1057,7 @@ function parseCsv(text) {
     } else { cell += c; i++; }
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  rows.delim = delim;
   return rows;
 }
 async function viewCsv(ctx) {
@@ -1003,6 +1065,7 @@ async function viewCsv(ctx) {
   if (!f.sheets) {
     const { text, truncated } = await readText(f.blob, 30e6);
     const rows = parseCsv(text);
+    f.delim = rows.delim;
     let cols = 0;
     for (const r of rows) cols = Math.max(cols, r.length);
     f.sheets = [{ name: f.name, rows, totalRows: truncated || rows.length >= 50000 ? rows.length + 1 : rows.length, totalCols: cols }];
@@ -1249,6 +1312,124 @@ async function viewFont(ctx) {
     samples.map(([px, t]) => el('p', { style: 'font-family:"' + family + '";font-size:' + px + 'px', text: t })))));
 }
 
+/* ---------- editing, saving and sharing ---------- */
+const FRAMED = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const toastEl = $('#toast');
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4500);
+}
+window.afvNotice = toast;                          // the Android app reports "Saved" through this
+const canShare = () => !FRAMED && (!!(window.AndroidHost && window.AndroidHost.share) || typeof navigator.share === 'function');
+const hasEdits = f => f.draft != null || !!(f.edits && Object.keys(f.edits).length);
+function toBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => { const t = String(r.result); resolve(t.slice(t.indexOf(',') + 1)); };
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+function toCsv(rows, d) {
+  return rows.map(r => r.map(v => {
+    v = v == null ? '' : String(v);
+    return /["\n\r]/.test(v) || v.includes(d) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }).join(d)).join('\n') + '\n';
+}
+/* The file as it stands now, with any changes typed here. */
+async function currentVersion(f) {
+  if (f.draft != null) return { blob: new Blob([f.draft], { type: f.mime || 'text/plain' }), name: f.name };
+  if (f.edits && Object.keys(f.edits).length) {
+    if (f.kind === 'csv') return { blob: new Blob([toCsv(f.sheets[0].rows, f.delim || ',')], { type: 'text/csv' }), name: f.name };
+    const out = await sheetJob('write', await f.blob.arrayBuffer(), f.edits);
+    return { blob: new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      name: /\.xlsx$/i.test(f.name) ? f.name : f.name.replace(/\.[A-Za-z0-9]+$/, '') + '.xlsx' };
+  }
+  return { blob: f.blob, name: f.name };
+}
+/* Writes a file to the device. Gives false when the person closes the save box. */
+async function saveOut(blob, name, f) {
+  if (FRAMED) { toast('Saving is not available inside this page. Open the app from its own address or use the installed app.'); return false; }
+  const host = window.AndroidHost;
+  if (host && host.save) { host.save(name, blob.type || 'application/octet-stream', await toBase64(blob)); return true; }
+  if (f && f.handle && f.handle.createWritable && f.name === name) {
+    try {
+      const w = await f.handle.createWritable();
+      await w.write(blob); await w.close();
+      toast('Saved to ' + name);
+      return true;
+    } catch (e) { if (e && e.name === 'AbortError') return false; }      // not allowed to write there: ask where to save
+  }
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name });
+      const w = await h.createWritable();
+      await w.write(blob); await w.close();
+      if (f) f.handle = h;
+      toast('Saved as ' + h.name);
+      return true;
+    } catch (e) { if (e && e.name === 'AbortError') return false; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  toast('Saved to your Downloads as ' + name);
+  return true;
+}
+/* Save the changes: the saved version becomes the file shown here, and it is written to the device. */
+async function saveFile(f) {
+  try {
+    const v = await currentVersion(f);
+    if ((await saveOut(v.blob, v.name, f)) === false) return;
+    f.blob = v.blob; f.size = v.blob.size; f.modified = Date.now();
+    if (v.name !== f.name) { f.name = v.name; f.ext = extOf(v.name); f.tagText = f.ext.slice(0, 5); f.handle = null; }
+    f.draft = null; f.edits = null; f.sheets = null; f.found = null; f.sha = null; f.zip = null; f.imgUrl = null;
+    drawList(); drawHead();
+    if (active === f) render();
+  } catch (e) {
+    console.error(e);
+    toast('Could not save: ' + ((e && e.message) || e));
+  }
+}
+async function saveCopy(f) {
+  try { const v = await currentVersion(f); await saveOut(v.blob, v.name, null); }
+  catch (e) { console.error(e); toast('Could not save: ' + ((e && e.message) || e)); }
+}
+async function shareFile(f) {
+  try {
+    const v = await currentVersion(f);
+    const type = v.blob.type || f.mime || 'application/octet-stream';
+    const host = window.AndroidHost;
+    if (host && host.share) { host.share(v.name, type, await toBase64(v.blob)); return; }
+    const file = new File([v.blob], v.name, { type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: v.name }); return; }
+    toast('This device cannot share this kind of file from here. Use Save a copy, then share it from your files.');
+  } catch (e) {
+    if (!e || e.name !== 'AbortError') toast('Sharing did not work: ' + ((e && e.message) || e));
+  }
+}
+async function viewEdit(ctx) {
+  const f = ctx.file, LIMIT = 5e6;
+  const r = await readText(f.blob, LIMIT);
+  if (!ctx.alive()) return;
+  if (r.truncated) {
+    ctx.mount(problem('This file is too large to edit here', 'Files up to ' + fmtSize(LIMIT) + ' can be edited. You can still read it in the other tabs.', f));
+    return;
+  }
+  const box = el('textarea', { class: 'editor', id: 'editBox', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Text of ' + f.name });
+  box.value = f.draft != null ? f.draft : r.text;
+  const state = el('span', { class: 'txt', text: f.draft != null ? 'Changes not saved' : 'No changes' });
+  const save = el('button', { class: 'btn primary', type: 'button', disabled: f.draft == null, onclick: () => saveFile(f) }, 'Save');
+  box.addEventListener('input', () => { f.draft = box.value; state.textContent = 'Changes not saved'; save.disabled = false; });
+  ctx.mount(el('div', { class: 'pad' },
+    r.enc !== 'utf-8' && el('p', { class: 'note', text: 'When you save, this file is written in the UTF-8 text format.' }), box));
+  tools.replaceChildren(state, toolBtn('Undo all', 'Throw away the changes you typed', () => { f.draft = null; render(); }), save);
+}
+
 /* ---------- opening files ---------- */
 const input = $('#fileInput'), photoInput = $('#photoInput');
 /* Ask the device's own file browser for files. On Android the plain file box offers only the camera and the photo gallery,
@@ -1259,7 +1440,7 @@ async function pickFiles() {
       const handles = await window.showOpenFilePicker({ multiple: true });
       const list = [];
       for (const h of handles) list.push(await h.getFile());
-      if (list.length) addFiles(list);
+      if (list.length) addFiles(list, { handles });
       return;
     } catch (e) {
       if (e && e.name === 'AbortError') return;        // the picker was closed without choosing
@@ -1381,9 +1562,9 @@ if ('launchQueue' in window) {
   try {
     launchQueue.setConsumer(async params => {
       if (!params.files || !params.files.length) return;
-      const list = [];
-      for (const h of params.files) { try { list.push(await h.getFile()); } catch (e) {} }
-      if (list.length) addFiles(list);
+      const list = [], handles = [];
+      for (const h of params.files) { try { list.push(await h.getFile()); handles.push(h); } catch (e) {} }
+      if (list.length) addFiles(list, { handles });
     });
   } catch (e) {}
 }
