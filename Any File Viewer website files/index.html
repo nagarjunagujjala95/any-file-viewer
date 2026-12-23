@@ -1267,7 +1267,7 @@ async function pickFiles() {
   }
   input.click();
 }
-if (/Android/i.test(navigator.userAgent) && !window.showOpenFilePicker) {
+if (/Android/i.test(navigator.userAgent) && !window.showOpenFilePicker && !window.AndroidHost) {
   // Older Android browsers: ask for documents only, which opens the file browser, and offer photos separately.
   input.accept = 'application/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,.json,.xml,.md,.rtf,.odt,.ods';
   $('#photoBtn').hidden = false;
@@ -1355,7 +1355,26 @@ async function takeShared() {
   if (location.search && history.replaceState) { try { history.replaceState(null, '', location.pathname); } catch (e) {} }
   return list.length;
 }
-takeShared().then(n => { if (!n && !files.length) showWelcome(); });
+
+/* Files handed over by the Android app, when a file is opened with it or shared to it. */
+async function takeFromHost() {
+  if (!window.AndroidHost) return 0;
+  const list = [];
+  try {
+    for (const it of JSON.parse(window.AndroidHost.pending() || '[]')) {
+      try {
+        const r = await fetch('__incoming/' + it.id);
+        if (!r.ok) continue;
+        const b = await r.blob();
+        list.push(new File([b], it.name || 'File', { type: it.type || '', lastModified: Date.now() }));
+      } catch (e) { /* that file could not be read: skip it */ }
+    }
+  } catch (e) { /* nothing is waiting */ }
+  if (list.length) await addFiles(list);
+  return list.length;
+}
+window.afvIncoming = takeFromHost;
+takeShared().then(async n => { const m = await takeFromHost(); if (!n && !m && !files.length) showWelcome(); });
 
 /* Files opened with this app from the computer's "Open with" menu (installed app only). */
 if ('launchQueue' in window) {
@@ -1370,7 +1389,7 @@ if ('launchQueue' in window) {
 }
 
 /* Keeps the app working without internet when it is installed from a website. */
-if ('serviceWorker' in navigator && document.querySelector('link[rel="manifest"]') && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+if ('serviceWorker' in navigator && !window.AndroidHost && document.querySelector('link[rel="manifest"]') && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 })();
