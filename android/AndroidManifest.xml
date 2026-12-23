@@ -43,5 +43,12 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Hands a file to another app only when the person taps Share -->
+        <provider
+            android:name=".MainActivity$OutProvider"
+            android:authorities="io.github.nagarjunagujjala95.anyfileviewer.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
